@@ -1,0 +1,50 @@
+# Runs indefinitely when duration is omitted or empty.
+exporter:
+  collector: "127.0.0.1:6343"
+  agent_ip: "192.0.2.10"
+  sub_agent_id: 0
+  sampling_rate: 4096
+  tick: "100ms"
+  samples_per_datagram: 8
+  seed: 42
+
+packet:
+  mean_size: 900
+  stddev: 220
+  min_size: 64
+  max_size: 1518
+
+protocols:
+  tcp: 0.65
+  udp: 0.30
+  icmp: 0.05
+
+log_interval: "1s"
+max_samples_per_tick: 100000
+
+networks:
+  - cidr: "10.10.0.0/24"
+    # rate is the combined incoming + outgoing background rate.
+    incoming_share: 0.75
+    outgoing_share: 0.25
+    rate: "2Gbps"
+    hosts: 30
+    zipf: 1.10
+    total_noise: 0.015
+    host_noise: 0.25
+    correlation: 0.98
+    peer_networks:
+      - "1.0.0.0/8"
+      - "198.18.0.0/15"
+
+  - cidr: "2001:db8:10::/64"
+    incoming_share: 0.70
+    outgoing_share: 0.30
+    rate: "1Gbps"
+    hosts: 30
+    zipf: 1.10
+    total_noise: 0.015
+    host_noise: 0.25
+    correlation: 0.98
+    peer_networks:
+      - "2001:db8:ffff::/48"

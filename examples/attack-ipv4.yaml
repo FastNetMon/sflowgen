@@ -1,0 +1,34 @@
+# Run this as a separate process alongside ambient mode.
+exporter:
+  collector: "127.0.0.1:6343"
+  agent_ip: "192.0.2.10"
+  sub_agent_id: 1
+  sampling_rate: 4096
+  tick: "100ms"
+  samples_per_datagram: 8
+  seed: 1001
+
+packet:
+  mean_size: 900
+  stddev: 220
+  min_size: 64
+  max_size: 1518
+
+protocols:
+  tcp: 0.00
+  udp: 1.00
+  icmp: 0.00
+
+victim: "10.10.0.42"
+direction: incoming
+peak_rate: "15Gbps"
+ramp_up: "20s"
+hold: "3m"
+ramp_down: "30s"
+source_networks:
+  - "198.18.0.0/15"
+destination_port: 443
+tcp_flags: syn
+
+log_interval: "1s"
+max_samples_per_tick: 100000
