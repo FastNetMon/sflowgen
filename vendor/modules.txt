@@ -1,0 +1,6 @@
+# github.com/Cistern/sflow v0.0.0-20240622235316-ed105e3cf9fb
+## explicit; go 1.21
+github.com/Cistern/sflow
+# go.yaml.in/yaml/v3 v3.0.5
+## explicit; go 1.16
+go.yaml.in/yaml/v3
