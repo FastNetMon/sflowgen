@@ -1,6 +1,6 @@
 module sflowgen
 
-go 1.22
+go 1.26.5
 
 require (
 	github.com/Cistern/sflow v0.0.0-20240622235316-ed105e3cf9fb
