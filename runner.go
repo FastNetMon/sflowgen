@@ -160,7 +160,11 @@ func attackPhase(elapsed time.Duration, cfg RuntimeAttack) string {
 	if elapsed < cfg.Hold {
 		return "hold"
 	}
-	return "ramp-down"
+	elapsed -= cfg.Hold
+	if elapsed < cfg.RampDown {
+		return "ramp-down"
+	}
+	return "done"
 }
 
 func measuredRate(bits uint64, interval time.Duration) string {
