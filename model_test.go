@@ -161,3 +161,91 @@ func TestSampleBudgetBacklogIsCapped(t *testing.T) {
 		t.Fatalf("low-rate backlog=%f, expected 12.5", slow.Bytes)
 	}
 }
+
+func TestAmbientClippingKeepsAllNetworksServed(t *testing.T) {
+	network := func(cidr string) RuntimeAmbientNetwork {
+		return RuntimeAmbientNetwork{
+			Prefix:        netip.MustParsePrefix(cidr),
+			IncomingShare: 1,
+			RateBPS:       1e9,
+			Hosts:         4,
+			Zipf:          1.1,
+			PeerPrefixes:  []netip.Prefix{netip.MustParsePrefix("198.18.0.0/15")},
+		}
+	}
+	cfg := RuntimeAmbient{
+		Common: RuntimeCommon{
+			SamplingRate: 1000,
+			Seed:         7,
+			Packet:       RuntimePacket{MeanSize: 1000, MinSize: 1000, MaxSize: 1000},
+			Protocols:    ProtocolMix{UDP: 1},
+		},
+		Networks: []RuntimeAmbientNetwork{network("10.0.0.0/24"), network("10.1.0.0/24")},
+	}
+	model, err := NewAmbientModel(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	served := map[string]int{}
+	var target float64
+	for i := 0; i < 20; i++ {
+		result, err := model.Tick(100*time.Millisecond, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target = result.TargetBPS
+		for _, packet := range result.Packets {
+			if netip.MustParsePrefix("10.0.0.0/24").Contains(packet.Internal) {
+				served["first"]++
+			} else {
+				served["second"]++
+			}
+		}
+	}
+	if served["first"] == 0 || served["second"] == 0 {
+		t.Fatalf("clipping starved a network: first=%d second=%d", served["first"], served["second"])
+	}
+	if target != 2e9 {
+		t.Fatalf("target=%f, expected the full 2e9 even when clipped", target)
+	}
+}
+
+func TestAmbientClippingKeepsBothDirectionsServed(t *testing.T) {
+	cfg := RuntimeAmbient{
+		Common: RuntimeCommon{
+			SamplingRate: 10,
+			Seed:         1,
+			Packet:       RuntimePacket{MeanSize: 1000, MinSize: 1000, MaxSize: 1000},
+			Protocols:    ProtocolMix{UDP: 1},
+		},
+		Networks: []RuntimeAmbientNetwork{{
+			Prefix:        netip.MustParsePrefix("10.0.0.1/32"),
+			IncomingShare: 0.5,
+			OutgoingShare: 0.5,
+			RateBPS:       160000,
+			Hosts:         1,
+			PeerPrefixes:  []netip.Prefix{netip.MustParsePrefix("198.18.0.0/15")},
+		}},
+	}
+	model, err := NewAmbientModel(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	served := map[Direction]int{}
+	for range 10 {
+		result, err := model.Tick(time.Second, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Packets) != 1 {
+			t.Fatalf("generated %d samples, expected 1", len(result.Packets))
+		}
+		served[result.Packets[0].Direction]++
+	}
+	if served[DirectionIncoming] != 5 || served[DirectionOutgoing] != 5 {
+		t.Fatalf("clipping skewed directions: incoming=%d outgoing=%d, expected 5/5",
+			served[DirectionIncoming], served[DirectionOutgoing])
+	}
+}
