@@ -40,7 +40,7 @@ func TestAmbientOneSampleBudget(t *testing.T) {
 		Common: RuntimeCommon{
 			SamplingRate: 10,
 			Seed:         1,
-			Packet: PacketConfig{
+			Packet: RuntimePacket{
 				MeanSize: 1000,
 				MinSize:  1000,
 				MaxSize:  1000,
@@ -98,7 +98,7 @@ func TestAmbientBidirectionalShares(t *testing.T) {
 		Common: RuntimeCommon{
 			SamplingRate: 10,
 			Seed:         1,
-			Packet: PacketConfig{
+			Packet: RuntimePacket{
 				MeanSize: 1000,
 				MinSize:  1000,
 				MaxSize:  1000,

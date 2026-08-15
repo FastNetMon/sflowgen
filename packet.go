@@ -43,11 +43,11 @@ func (c ProtocolChooser) Next(rng *rand.Rand) Protocol {
 }
 
 type PacketSizeSampler struct {
-	Config PacketConfig
+	Config RuntimePacket
 	RNG    *rand.Rand
 }
 
-func NewPacketSizeSampler(cfg PacketConfig, rng *rand.Rand) PacketSizeSampler {
+func NewPacketSizeSampler(cfg RuntimePacket, rng *rand.Rand) PacketSizeSampler {
 	return PacketSizeSampler{Config: cfg, RNG: rng}
 }
 
