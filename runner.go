@@ -69,10 +69,10 @@ func runAmbient(parent context.Context, cfg RuntimeAmbient) error {
 				if len(top) > 0 {
 					topText = fmt.Sprintf("%s@%s", top[0].Address, formatRate(top[0].LastRate))
 				}
-				log.Printf("mode=ambient target=%s target_in=%s target_out=%s estimated=%s estimated_in=%s estimated_out=%s samples=%d datagrams=%d top=%s",
+				log.Printf("mode=ambient target=%s target_in=%s target_out=%s estimated=%s estimated_in=%s estimated_out=%s samples=%d datagrams=%d send_errors=%d top=%s",
 					formatRate(result.TargetBPS), formatRate(result.TargetIncomingBPS), formatRate(result.TargetOutgoingBPS),
 					measuredRate(stats.EstimatedBits, interval), measuredRate(stats.EstimatedIncomingBits, interval), measuredRate(stats.EstimatedOutgoingBits, interval),
-					stats.Samples, stats.Datagrams, topText)
+					stats.Samples, stats.Datagrams, stats.SendErrors, topText)
 				lastLog = time.Now()
 			}
 		}
@@ -143,9 +143,9 @@ func runAttack(ctx context.Context, cfg RuntimeAttack) error {
 
 			if now.Sub(lastLog) >= cfg.Common.LogInterval {
 				stats := exporter.SnapshotAndReset()
-				log.Printf("mode=attack victim=%s target=%s estimated=%s samples=%d datagrams=%d phase=%s",
+				log.Printf("mode=attack victim=%s target=%s estimated=%s samples=%d datagrams=%d send_errors=%d phase=%s",
 					cfg.Victim, formatRate(result.TargetBPS), measuredRate(stats.EstimatedBits, now.Sub(lastLog)),
-					stats.Samples, stats.Datagrams, attackPhase(elapsed, cfg))
+					stats.Samples, stats.Datagrams, stats.SendErrors, attackPhase(elapsed, cfg))
 				lastLog = now
 			}
 		}
