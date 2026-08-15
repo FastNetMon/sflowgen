@@ -25,13 +25,23 @@ func (a *AR1) Step(rng *rand.Rand) float64 {
 	return a.Value
 }
 
+// budgetBacklogTicks bounds the arrears a budget may carry between ticks.
+const budgetBacklogTicks = 4
+
 type SampleBudget struct {
 	Bytes         float64
 	NextFrameSize int
 }
 
-func (b *SampleBudget) AddRate(rateBPS float64, interval time.Duration, samplingRate uint32) {
-	b.Bytes += rateBPS / 8 * interval.Seconds() / float64(samplingRate)
+// AddRate credits one interval of traffic. The backlog is capped so that a
+// clipped or delayed tick is not repaid later as a single burst; the floor of
+// two maximum frames keeps low-rate hosts able to reach one sample.
+func (b *SampleBudget) AddRate(rateBPS float64, interval time.Duration, samplingRate uint32, maxFrameSize int) {
+	credit := rateBPS / 8 * interval.Seconds() / float64(samplingRate)
+	b.Bytes += credit
+	if limit := math.Max(credit*budgetBacklogTicks, float64(2*maxFrameSize)); b.Bytes > limit {
+		b.Bytes = limit
+	}
 }
 
 func (b *SampleBudget) Take(sampler *PacketSizeSampler, minimum int) (int, bool) {
@@ -137,6 +147,7 @@ func NewAmbientModel(cfg RuntimeAmbient) (*AmbientModel, error) {
 
 func (m *AmbientModel) Tick(interval time.Duration, maxSamples int) (TickResult, error) {
 	result := TickResult{Packets: make([]PacketSpec, 0, 128)}
+	maxFrameSize := m.Sampler.Config.MaxSize
 
 	for networkIndex := range m.Networks {
 		network := &m.Networks[networkIndex]
@@ -169,8 +180,8 @@ func (m *AmbientModel) Tick(interval time.Duration, maxSamples int) (TickResult,
 				result.TopAddress = host.Address
 			}
 
-			host.IncomingBudget.AddRate(host.LastIncomingRate, interval, m.SamplingRate)
-			host.OutgoingBudget.AddRate(host.LastOutgoingRate, interval, m.SamplingRate)
+			host.IncomingBudget.AddRate(host.LastIncomingRate, interval, m.SamplingRate, maxFrameSize)
+			host.OutgoingBudget.AddRate(host.LastOutgoingRate, interval, m.SamplingRate, maxFrameSize)
 
 			for len(result.Packets) < maxSamples {
 				generated := false
@@ -272,7 +283,7 @@ func (m *AttackModel) RateAt(elapsed time.Duration) float64 {
 func (m *AttackModel) Tick(elapsed, interval time.Duration, maxSamples int) (TickResult, error) {
 	rate := m.RateAt(elapsed)
 	result := TickResult{TargetBPS: rate, TopAddress: m.Config.Victim, TopRateBPS: rate}
-	m.Budget.AddRate(rate, interval, m.Config.Common.SamplingRate)
+	m.Budget.AddRate(rate, interval, m.Config.Common.SamplingRate, m.Config.Common.Packet.MaxSize)
 
 	for len(result.Packets) < maxSamples {
 		protocol := m.Chooser.Next(m.RNG)

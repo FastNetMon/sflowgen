@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"math/rand"
 	"net/netip"
 	"testing"
@@ -138,5 +139,25 @@ func TestAmbientBidirectionalShares(t *testing.T) {
 	}
 	if result.TargetIncomingBPS != 240000 || result.TargetOutgoingBPS != 80000 {
 		t.Fatalf("target split=%f/%f, expected 240000/80000", result.TargetIncomingBPS, result.TargetOutgoingBPS)
+	}
+}
+
+func TestSampleBudgetBacklogIsCapped(t *testing.T) {
+	var budget SampleBudget
+	credit := 1e9 / 8 * 0.1 / 1000
+	for i := 0; i < 100; i++ {
+		budget.AddRate(1e9, 100*time.Millisecond, 1000, 1518)
+	}
+	if budget.Bytes > credit*budgetBacklogTicks {
+		t.Fatalf("backlog=%f, expected at most %f", budget.Bytes, credit*budgetBacklogTicks)
+	}
+
+	// A low-rate host must still be able to accumulate one frame.
+	var slow SampleBudget
+	for i := 0; i < 1000; i++ {
+		slow.AddRate(1000, 100*time.Millisecond, 1000, 1518)
+	}
+	if math.Abs(slow.Bytes-12.5) > 1e-9 {
+		t.Fatalf("low-rate backlog=%f, expected 12.5", slow.Bytes)
 	}
 }
