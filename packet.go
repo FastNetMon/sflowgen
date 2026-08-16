@@ -43,11 +43,11 @@ func (c ProtocolChooser) Next(rng *rand.Rand) Protocol {
 }
 
 type PacketSizeSampler struct {
-	Config PacketConfig
+	Config RuntimePacket
 	RNG    *rand.Rand
 }
 
-func NewPacketSizeSampler(cfg PacketConfig, rng *rand.Rand) PacketSizeSampler {
+func NewPacketSizeSampler(cfg RuntimePacket, rng *rand.Rand) PacketSizeSampler {
 	return PacketSizeSampler{Config: cfg, RNG: rng}
 }
 
@@ -86,8 +86,13 @@ func buildPacketHeader(spec PacketSpec, rng *rand.Rand) ([]byte, error) {
 	}
 
 	frameLength := max(spec.FrameLength, minimumFrameLength(source.Is6(), spec.Protocol))
-	sourceMAC := macFromAddress(source, 0x11)
-	destinationMAC := macFromAddress(destination, 0x22)
+	// The discriminator follows the address role in the topology, not in this
+	// packet, so a host keeps the same MAC in both directions.
+	sourceMAC := macFromAddress(spec.Peer, 0x22)
+	destinationMAC := macFromAddress(spec.Internal, 0x11)
+	if spec.Direction == DirectionOutgoing {
+		sourceMAC, destinationMAC = destinationMAC, sourceMAC
+	}
 
 	header := make([]byte, 14)
 	copy(header[0:6], destinationMAC[:])

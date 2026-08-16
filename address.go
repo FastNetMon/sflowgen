@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math/big"
 	"math/rand"
@@ -90,13 +89,7 @@ func addressAt(prefix netip.Prefix, offset uint64) (netip.Addr, error) {
 	padded := make([]byte, width)
 	copy(padded[width-len(encoded):], encoded)
 
-	var addr netip.Addr
-	var ok bool
-	if width == 4 {
-		addr, ok = netip.AddrFromSlice(padded)
-	} else {
-		addr, ok = netip.AddrFromSlice(padded)
-	}
+	addr, ok := netip.AddrFromSlice(padded)
 	if !ok || !prefix.Contains(addr) {
 		return netip.Addr{}, fmt.Errorf("generated address %s is outside prefix %s", addr, prefix)
 	}
@@ -117,10 +110,4 @@ func macFromAddress(addr netip.Addr, discriminator byte) [6]byte {
 	mac[4] = v[14]
 	mac[5] ^= v[15]
 	return mac
-}
-
-func uint16Bytes(value uint16) []byte {
-	buf := make([]byte, 2)
-	binary.BigEndian.PutUint16(buf, value)
-	return buf
 }

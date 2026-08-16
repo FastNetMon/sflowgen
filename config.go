@@ -16,21 +16,31 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// Fields whose zero value is a meaningful setting are pointers, so an explicit
+// 0 in the YAML is distinguishable from an omitted key.
 type ExporterConfig struct {
-	Collector          string `yaml:"collector"`
-	AgentIP            string `yaml:"agent_ip"`
-	SubAgentID         uint32 `yaml:"sub_agent_id"`
-	SamplingRate       uint32 `yaml:"sampling_rate"`
-	Tick               string `yaml:"tick"`
-	SamplesPerDatagram int    `yaml:"samples_per_datagram"`
-	Seed               int64  `yaml:"seed"`
+	Collector          string  `yaml:"collector"`
+	AgentIP            string  `yaml:"agent_ip"`
+	SubAgentID         *uint32 `yaml:"sub_agent_id"`
+	SamplingRate       uint32  `yaml:"sampling_rate"`
+	Tick               string  `yaml:"tick"`
+	SamplesPerDatagram int     `yaml:"samples_per_datagram"`
+	Seed               *int64  `yaml:"seed"`
 }
 
 type PacketConfig struct {
-	MeanSize int     `yaml:"mean_size"`
-	StdDev   float64 `yaml:"stddev"`
-	MinSize  int     `yaml:"min_size"`
-	MaxSize  int     `yaml:"max_size"`
+	MeanSize int      `yaml:"mean_size"`
+	StdDev   *float64 `yaml:"stddev"`
+	MinSize  int      `yaml:"min_size"`
+	MaxSize  int      `yaml:"max_size"`
+}
+
+// RuntimePacket is PacketConfig with defaults resolved.
+type RuntimePacket struct {
+	MeanSize int
+	StdDev   float64
+	MinSize  int
+	MaxSize  int
 }
 
 type ProtocolMix struct {
@@ -45,10 +55,10 @@ type AmbientNetworkConfig struct {
 	OutgoingShare float64  `yaml:"outgoing_share"`
 	Rate          string   `yaml:"rate"`
 	Hosts         int      `yaml:"hosts"`
-	Zipf          float64  `yaml:"zipf"`
-	TotalNoise    float64  `yaml:"total_noise"`
-	HostNoise     float64  `yaml:"host_noise"`
-	Correlation   float64  `yaml:"correlation"`
+	Zipf          *float64 `yaml:"zipf"`
+	TotalNoise    *float64 `yaml:"total_noise"`
+	HostNoise     *float64 `yaml:"host_noise"`
+	Correlation   *float64 `yaml:"correlation"`
 	PeerNetworks  []string `yaml:"peer_networks"`
 }
 
@@ -87,7 +97,7 @@ type RuntimeCommon struct {
 	Tick               time.Duration
 	SamplesPerDatagram int
 	Seed               int64
-	Packet             PacketConfig
+	Packet             RuntimePacket
 	Protocols          ProtocolMix
 	LogInterval        time.Duration
 	MaxSamplesPerTick  int
@@ -159,18 +169,11 @@ func loadAmbientConfig(path string) (RuntimeAmbient, error) {
 		if n.Hosts == 0 {
 			n.Hosts = 128
 		}
-		if n.Zipf == 0 {
-			n.Zipf = 1.10
-		}
-		if n.TotalNoise == 0 {
-			n.TotalNoise = 0.015
-		}
-		if n.HostNoise == 0 {
-			n.HostNoise = 0.25
-		}
-		if n.Correlation == 0 {
-			n.Correlation = 0.98
-		}
+		// 0 is a valid setting here: uniform weights, no noise, no correlation.
+		zipf := valueOr(n.Zipf, 1.10)
+		totalNoise := valueOr(n.TotalNoise, 0.015)
+		hostNoise := valueOr(n.HostNoise, 0.25)
+		correlation := valueOr(n.Correlation, 0.98)
 
 		prefix, err := netip.ParsePrefix(n.CIDR)
 		if err != nil {
@@ -188,13 +191,13 @@ func loadAmbientConfig(path string) (RuntimeAmbient, error) {
 		if n.Hosts < 1 || n.Hosts > 65536 {
 			return RuntimeAmbient{}, fmt.Errorf("networks[%d].hosts must be between 1 and 65536", i)
 		}
-		if n.Zipf < 0 {
+		if zipf < 0 {
 			return RuntimeAmbient{}, fmt.Errorf("networks[%d].zipf must be non-negative", i)
 		}
-		if n.TotalNoise < 0 || n.HostNoise < 0 {
+		if totalNoise < 0 || hostNoise < 0 {
 			return RuntimeAmbient{}, fmt.Errorf("networks[%d] noise values must be non-negative", i)
 		}
-		if n.Correlation < 0 || n.Correlation >= 1 {
+		if correlation < 0 || correlation >= 1 {
 			return RuntimeAmbient{}, fmt.Errorf("networks[%d].correlation must be in [0, 1)", i)
 		}
 
@@ -209,10 +212,10 @@ func loadAmbientConfig(path string) (RuntimeAmbient, error) {
 			OutgoingShare: outgoingShare,
 			RateBPS:       rate,
 			Hosts:         n.Hosts,
-			Zipf:          n.Zipf,
-			TotalNoise:    n.TotalNoise,
-			HostNoise:     n.HostNoise,
-			Correlation:   n.Correlation,
+			Zipf:          zipf,
+			TotalNoise:    totalNoise,
+			HostNoise:     hostNoise,
+			Correlation:   correlation,
 			PeerPrefixes:  peers,
 		})
 	}
@@ -307,8 +310,8 @@ func applyCommonDefaults(exporter *ExporterConfig, packet *PacketConfig, protoco
 	if exporter.AgentIP == "" {
 		exporter.AgentIP = "192.0.2.10"
 	}
-	if exporter.SubAgentID == 0 {
-		exporter.SubAgentID = defaultSubAgent
+	if exporter.SubAgentID == nil {
+		exporter.SubAgentID = &defaultSubAgent
 	}
 	if exporter.SamplingRate == 0 {
 		exporter.SamplingRate = 4096
@@ -319,14 +322,14 @@ func applyCommonDefaults(exporter *ExporterConfig, packet *PacketConfig, protoco
 	if exporter.SamplesPerDatagram == 0 {
 		exporter.SamplesPerDatagram = 8
 	}
-	if exporter.Seed == 0 {
-		exporter.Seed = 1
+	if exporter.Seed == nil {
+		exporter.Seed = ptr(int64(1))
 	}
 	if packet.MeanSize == 0 {
 		packet.MeanSize = 900
 	}
-	if packet.StdDev == 0 {
-		packet.StdDev = 220
+	if packet.StdDev == nil {
+		packet.StdDev = ptr(220.0)
 	}
 	if packet.MinSize == 0 {
 		packet.MinSize = 64
@@ -371,7 +374,7 @@ func validateCommon(exporter ExporterConfig, packet PacketConfig, protocols Prot
 	if packet.MinSize < 64 || packet.MaxSize < 78 || packet.MaxSize > 9216 || packet.MinSize > packet.MaxSize {
 		return RuntimeCommon{}, errors.New("packet sizes must satisfy 64 <= min_size <= max_size <= 9216 and max_size >= 78 for IPv6")
 	}
-	if packet.MeanSize < packet.MinSize || packet.MeanSize > packet.MaxSize || packet.StdDev < 0 {
+	if packet.MeanSize < packet.MinSize || packet.MeanSize > packet.MaxSize || *packet.StdDev < 0 {
 		return RuntimeCommon{}, errors.New("packet.mean_size/stddev are inconsistent with min_size/max_size")
 	}
 	if _, err := protocols.normalized(); err != nil {
@@ -388,16 +391,32 @@ func validateCommon(exporter ExporterConfig, packet PacketConfig, protocols Prot
 	return RuntimeCommon{
 		Collector:          exporter.Collector,
 		AgentIP:            agentIP,
-		SubAgentID:         exporter.SubAgentID,
+		SubAgentID:         *exporter.SubAgentID,
 		SamplingRate:       exporter.SamplingRate,
 		Tick:               tick,
 		SamplesPerDatagram: exporter.SamplesPerDatagram,
-		Seed:               exporter.Seed,
-		Packet:             packet,
-		Protocols:          protocols,
-		LogInterval:        logEvery,
-		MaxSamplesPerTick:  maxSamples,
+		Seed:               *exporter.Seed,
+		Packet: RuntimePacket{
+			MeanSize: packet.MeanSize,
+			StdDev:   *packet.StdDev,
+			MinSize:  packet.MinSize,
+			MaxSize:  packet.MaxSize,
+		},
+		Protocols:         protocols,
+		LogInterval:       logEvery,
+		MaxSamplesPerTick: maxSamples,
 	}, nil
+}
+
+func ptr[T any](value T) *T {
+	return &value
+}
+
+func valueOr[T any](value *T, fallback T) T {
+	if value == nil {
+		return fallback
+	}
+	return *value
 }
 
 func (p ProtocolMix) normalized() (ProtocolMix, error) {

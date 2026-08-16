@@ -378,16 +378,18 @@ protocols:
 Ambient example:
 
 ```text
-mode=ambient target=3.01Gbps target_in=2.25Gbps target_out=758.00Mbps estimated=3.00Gbps estimated_in=2.24Gbps estimated_out=760.00Mbps samples=102 datagrams=13 top=10.10.0.17@402.10Mbps
+mode=ambient target=3.01Gbps target_in=2.25Gbps target_out=758.00Mbps estimated=3.00Gbps estimated_in=2.24Gbps estimated_out=760.00Mbps samples=102 datagrams=13 clipped=0 send_errors=0 top=10.10.0.17@402.10Mbps
 ```
 
 Attack example:
 
 ```text
-mode=attack victim=10.10.0.42 target=9.62Gbps estimated=9.59Gbps samples=326 datagrams=41 phase=ramp-up
+mode=attack victim=10.10.0.42 target=9.62Gbps estimated=9.59Gbps samples=326 datagrams=41 clipped=0 send_errors=0 phase=ramp-up
 ```
 
 `target` is the traffic rate requested by the model. `estimated` is the traffic volume represented by the emitted samples, not the actual bandwidth consumed by the generator's UDP datagrams.
+
+`clipped` counts the ticks in the interval that reached `max_samples_per_tick`. `send_errors` counts datagrams dropped because the collector could not be reached; an unreachable collector is logged but does not stop the generator, which resumes sending as soon as the collector accepts datagrams again.
 
 ## Safety limits
 
@@ -397,7 +399,7 @@ mode=attack victim=10.10.0.42 target=9.62Gbps estimated=9.59Gbps samples=326 dat
 max_samples_per_tick: 100000
 ```
 
-A configuration with a very high represented rate, a low sampling rate, small frames, or a very short tick can reach this limit. The generator then emits a warning and caps the generated sample count for that tick.
+A configuration with a very high represented rate, a low sampling rate, small frames, or a very short tick can reach this limit. The generator then warns once, counts the affected ticks in the `clipped` field of the periodic log, and caps the generated sample count for those ticks. Clipped ticks are shared out across hosts and networks, so no network is starved, and the reported `target` still describes the full configuration.
 
 ## Current limitations
 

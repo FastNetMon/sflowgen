@@ -7,6 +7,18 @@ import (
 	"time"
 )
 
+// maxCatchUpTicks allows short scheduler delays to be credited without letting
+// a long pause turn into a sustained burst after the generator recovers.
+const maxCatchUpTicks = 4
+
+func boundedCreditInterval(elapsed, tick time.Duration) time.Duration {
+	maximum := time.Duration(maxCatchUpTicks) * tick
+	if elapsed > maximum {
+		return maximum
+	}
+	return elapsed
+}
+
 func runAmbient(parent context.Context, cfg RuntimeAmbient) error {
 	ctx := parent
 	var cancel context.CancelFunc
@@ -35,7 +47,11 @@ func runAmbient(parent context.Context, cfg RuntimeAmbient) error {
 
 	ticker := time.NewTicker(cfg.Common.Tick)
 	defer ticker.Stop()
-	lastLog := time.Now()
+	start := time.Now()
+	lastTick := start
+	lastLog := start
+	clippedTicks := 0
+	clippingWarned := false
 
 	for {
 		select {
@@ -44,8 +60,14 @@ func runAmbient(parent context.Context, cfg RuntimeAmbient) error {
 				return parent.Err()
 			}
 			return nil
-		case <-ticker.C:
-			result, err := model.Tick(cfg.Common.Tick, cfg.Common.MaxSamplesPerTick)
+		case now := <-ticker.C:
+			// Measured, not nominal: time.Ticker drops ticks when the loop
+			// falls behind, and crediting cfg.Common.Tick for a longer
+			// interval silently under-generates the configured rate.
+			interval := boundedCreditInterval(now.Sub(lastTick), cfg.Common.Tick)
+			lastTick = now
+
+			result, err := model.Tick(interval, cfg.Common.MaxSamplesPerTick)
 			if err != nil {
 				return err
 			}
@@ -58,22 +80,27 @@ func runAmbient(parent context.Context, cfg RuntimeAmbient) error {
 				return err
 			}
 			if len(result.Packets) >= cfg.Common.MaxSamplesPerTick {
-				log.Printf("warning: ambient reached max_samples_per_tick=%d; generated rate may be clipped", cfg.Common.MaxSamplesPerTick)
+				clippedTicks++
+				if !clippingWarned {
+					log.Printf("warning: ambient reached max_samples_per_tick=%d; generated rate may be clipped (further ticks are counted in the periodic log)", cfg.Common.MaxSamplesPerTick)
+					clippingWarned = true
+				}
 			}
 
-			if time.Since(lastLog) >= cfg.Common.LogInterval {
-				interval := time.Since(lastLog)
+			if now.Sub(lastLog) >= cfg.Common.LogInterval {
+				interval := now.Sub(lastLog)
 				stats := exporter.SnapshotAndReset()
 				top := sortedTopHosts(model.Networks, 1)
 				topText := "none"
 				if len(top) > 0 {
 					topText = fmt.Sprintf("%s@%s", top[0].Address, formatRate(top[0].LastRate))
 				}
-				log.Printf("mode=ambient target=%s target_in=%s target_out=%s estimated=%s estimated_in=%s estimated_out=%s samples=%d datagrams=%d top=%s",
+				log.Printf("mode=ambient target=%s target_in=%s target_out=%s estimated=%s estimated_in=%s estimated_out=%s samples=%d datagrams=%d clipped=%d send_errors=%d top=%s",
 					formatRate(result.TargetBPS), formatRate(result.TargetIncomingBPS), formatRate(result.TargetOutgoingBPS),
 					measuredRate(stats.EstimatedBits, interval), measuredRate(stats.EstimatedIncomingBits, interval), measuredRate(stats.EstimatedOutgoingBits, interval),
-					stats.Samples, stats.Datagrams, topText)
-				lastLog = time.Now()
+					stats.Samples, stats.Datagrams, clippedTicks, stats.SendErrors, topText)
+				lastLog = now
+				clippedTicks = 0
 			}
 		}
 	}
@@ -102,6 +129,8 @@ func runAttack(ctx context.Context, cfg RuntimeAttack) error {
 	start := time.Now()
 	lastTick := start
 	lastLog := start
+	clippedTicks := 0
+	clippingWarned := false
 	ticker := time.NewTicker(cfg.Common.Tick)
 	defer ticker.Stop()
 
@@ -111,7 +140,7 @@ func runAttack(ctx context.Context, cfg RuntimeAttack) error {
 			return ctx.Err()
 		case now := <-ticker.C:
 			elapsed := now.Sub(start)
-			interval := now.Sub(lastTick)
+			interval := boundedCreditInterval(now.Sub(lastTick), cfg.Common.Tick)
 			lastTick = now
 			if elapsed > totalDuration {
 				if err := exporter.Flush(); err != nil {
@@ -119,8 +148,9 @@ func runAttack(ctx context.Context, cfg RuntimeAttack) error {
 				}
 				stats := exporter.SnapshotAndReset()
 				if stats.Samples > 0 {
-					log.Printf("mode=attack target=0bps estimated=%s samples=%d datagrams=%d phase=done",
-						measuredRate(stats.EstimatedBits, now.Sub(lastLog)), stats.Samples, stats.Datagrams)
+					log.Printf("mode=attack victim=%s target=0bps estimated=%s samples=%d datagrams=%d clipped=%d send_errors=%d phase=done",
+						cfg.Victim, measuredRate(stats.EstimatedBits, now.Sub(lastLog)), stats.Samples, stats.Datagrams,
+						clippedTicks, stats.SendErrors)
 				}
 				return nil
 			}
@@ -138,15 +168,20 @@ func runAttack(ctx context.Context, cfg RuntimeAttack) error {
 				return err
 			}
 			if len(result.Packets) >= cfg.Common.MaxSamplesPerTick {
-				log.Printf("warning: attack reached max_samples_per_tick=%d; generated rate may be clipped", cfg.Common.MaxSamplesPerTick)
+				clippedTicks++
+				if !clippingWarned {
+					log.Printf("warning: attack reached max_samples_per_tick=%d; generated rate may be clipped (further ticks are counted in the periodic log)", cfg.Common.MaxSamplesPerTick)
+					clippingWarned = true
+				}
 			}
 
 			if now.Sub(lastLog) >= cfg.Common.LogInterval {
 				stats := exporter.SnapshotAndReset()
-				log.Printf("mode=attack victim=%s target=%s estimated=%s samples=%d datagrams=%d phase=%s",
+				log.Printf("mode=attack victim=%s target=%s estimated=%s samples=%d datagrams=%d clipped=%d send_errors=%d phase=%s",
 					cfg.Victim, formatRate(result.TargetBPS), measuredRate(stats.EstimatedBits, now.Sub(lastLog)),
-					stats.Samples, stats.Datagrams, attackPhase(elapsed, cfg))
+					stats.Samples, stats.Datagrams, clippedTicks, stats.SendErrors, attackPhase(elapsed, cfg))
 				lastLog = now
+				clippedTicks = 0
 			}
 		}
 	}
@@ -160,7 +195,11 @@ func attackPhase(elapsed time.Duration, cfg RuntimeAttack) string {
 	if elapsed < cfg.Hold {
 		return "hold"
 	}
-	return "ramp-down"
+	elapsed -= cfg.Hold
+	if elapsed < cfg.RampDown {
+		return "ramp-down"
+	}
+	return "done"
 }
 
 func measuredRate(bits uint64, interval time.Duration) string {

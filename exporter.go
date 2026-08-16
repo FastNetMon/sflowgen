@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"log"
 	"math/rand"
 	"net"
 	"time"
@@ -12,9 +13,13 @@ import (
 
 const sflowHeaderProtocolEthernet = 1
 
+// sendErrorLogInterval throttles logging while the collector is unreachable.
+const sendErrorLogInterval = 10 * time.Second
+
 type SFlowStats struct {
 	Samples               uint64
 	Datagrams             uint64
+	SendErrors            uint64
 	EstimatedBits         uint64
 	EstimatedIncomingBits uint64
 	EstimatedOutgoingBits uint64
@@ -31,6 +36,10 @@ type SFlowExporter struct {
 	pending            []sflow.Sample
 	rng                *rand.Rand
 	stats              SFlowStats
+	sendFailing        bool
+	lastSendError      time.Time
+	lastSendErrorLog   time.Time
+	suppressedErrors   uint64
 }
 
 func NewSFlowExporter(cfg RuntimeCommon) (*SFlowExporter, error) {
@@ -108,12 +117,44 @@ func (e *SFlowExporter) Flush() error {
 	if err := e.encoder.Encode(&payload, e.pending); err != nil {
 		return fmt.Errorf("encode sFlow datagram: %w", err)
 	}
+	// A connected UDP socket surfaces an ICMP port unreachable as a write
+	// error, so a collector that is down or restarting must not stop the
+	// generator: drop the datagram and keep going.
 	if _, err := e.connection.Write(payload.Bytes()); err != nil {
-		return fmt.Errorf("send sFlow datagram: %w", err)
+		e.stats.SendErrors++
+		e.pending = e.pending[:0]
+		e.noteSendError(err)
+		return nil
+	}
+	// A single success is not a recovery: the kernel reports an ICMP error on
+	// the write that follows it, so writes alternate while the collector is
+	// down. Only a quiet period counts.
+	if e.sendFailing && time.Since(e.lastSendError) >= sendErrorLogInterval {
+		log.Printf("sFlow collector reachable again")
+		e.sendFailing = false
+		e.suppressedErrors = 0
 	}
 	e.stats.Datagrams++
 	e.pending = e.pending[:0]
 	return nil
+}
+
+func (e *SFlowExporter) noteSendError(err error) {
+	now := time.Now()
+	e.lastSendError = now
+	if !e.sendFailing {
+		e.sendFailing = true
+		e.lastSendErrorLog = now
+		e.suppressedErrors = 0
+		log.Printf("warning: send sFlow datagram: %v (continuing; further errors are summarized every %s)", err, sendErrorLogInterval)
+		return
+	}
+	e.suppressedErrors++
+	if now.Sub(e.lastSendErrorLog) >= sendErrorLogInterval {
+		log.Printf("warning: sFlow collector still unreachable, %d datagram(s) dropped in the last %s: %v", e.suppressedErrors, now.Sub(e.lastSendErrorLog).Truncate(time.Second), err)
+		e.lastSendErrorLog = now
+		e.suppressedErrors = 0
+	}
 }
 
 func (e *SFlowExporter) SnapshotAndReset() SFlowStats {
